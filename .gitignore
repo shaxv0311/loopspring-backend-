@@ -1,0 +1,61 @@
+
+# Dependencies
+node_modules/
+.pnp/
+
+# Bun
+bun.lockb
+# Keep bun.lock committed if using the modern Bun lockfile
+.bun/
+
+# Build output
+dist/
+build/
+out/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+
+# Cache
+.cache/
+.tmp/
+.temp/
+.eslintcache/
+*.tsbuildinfo
+
+# Drizzle
+# Keep drizzle migrations and configuration in Git
+# drizzle/
+# drizzle.config.ts
+
+# Database local files
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+
+# Uploads
+uploads/*
+!uploads/.gitkeep
+
+# Testing
+coverage/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+tmp/
+temp/
