@@ -72,7 +72,7 @@ bun run db:generate
 # Apply Drizzle migrations to PostgreSQL
 bun run db:migrate
 
-# Seed role test accounts & initial data
+# Development/test only: seed role test accounts & initial data (blocked in production)
 bun run db:seed
 
 # Start development server (with hot reload)
@@ -82,12 +82,15 @@ bun run dev
 bun run start
 ```
 
-- API Base URL: `http://127.0.0.1:3000/api/v1`
+- API Base URL: `http://127.0.0.1:3000/api`
+- Health check: `http://127.0.0.1:3000/api/health`
 - Swagger / OpenAPI Docs: `http://127.0.0.1:3000/docs`
 
 ---
 
 ## 5. Seed Test Credentials
+
+> **Development/test only.** These credentials are public defaults. Never seed or use them in production. `bun run db:seed` now refuses to run when `NODE_ENV=production`.
 
 | Role | Email | Password |
 |---|---|---|

@@ -38,6 +38,7 @@ export async function listExecutiveAddedShops(filters: {
       contactNumber: executiveAddedShops.contactNumber,
       address: executiveAddedShops.address,
       initialRemark: executiveAddedShops.initialRemark,
+      extraProjectAmount: executiveAddedShops.extraProjectAmount,
       addedBy: executiveAddedShops.addedBy,
       addedByName: employees.fullName,
       addedDate: executiveAddedShops.addedDate,
@@ -59,6 +60,7 @@ export async function submitExecutiveAddedShop(
     contactNumber: string;
     address: string;
     initialRemark?: string;
+    extraProjectAmount?: number;
   },
   employeeId: string,
   actorUserId: string
@@ -72,6 +74,7 @@ export async function submitExecutiveAddedShop(
       contactNumber: input.contactNumber.trim(),
       address: input.address.trim(),
       initialRemark: input.initialRemark?.trim() ?? '',
+      extraProjectAmount: Number(input.extraProjectAmount ?? 0).toFixed(2),
       addedBy: employeeId,
       addedDate: todayIsoDate(),
       reviewStatus: 'Pending',
@@ -138,6 +141,7 @@ export async function reviewExecutiveAddedShop(
           spokenTo: sub.spokenTo || 'Owner',
           contactNumber: sub.contactNumber,
           address: sub.address,
+          extraProjectAmount: sub.extraProjectAmount,
           status: targetShopStatus,
           lastEnquiredDate: sub.addedDate,
           clientRemark: sub.initialRemark || `Reviewed from executive submission (${action})`,
@@ -206,6 +210,7 @@ export async function updateExecutiveAddedShop(
     contactNumber: string;
     address: string;
     initialRemark?: string;
+    extraProjectAmount?: number;
   },
   actorUserId: string
 ) {
@@ -226,6 +231,9 @@ export async function updateExecutiveAddedShop(
     contactNumber: input.contactNumber.trim(),
     address: input.address.trim(),
     initialRemark: input.initialRemark?.trim() ?? '',
+    extraProjectAmount: input.extraProjectAmount !== undefined
+      ? Number(input.extraProjectAmount).toFixed(2)
+      : sub.extraProjectAmount,
     updatedAt: new Date(),
   };
 
@@ -245,6 +253,7 @@ export async function updateExecutiveAddedShop(
           spokenTo: nextValues.spokenTo || 'Owner',
           contactNumber: nextValues.contactNumber,
           address: nextValues.address,
+          extraProjectAmount: nextValues.extraProjectAmount,
           clientRemark: nextValues.initialRemark,
           updatedAt: new Date(),
         })

@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import { cache } from '../../cache/dragonfly';
 import { CacheKeys } from '../../cache/keys';
 import { ROLES } from '../../constants/roles';
@@ -10,6 +10,8 @@ import {
   projects,
   projectTasks,
   projectTransactions,
+  shops,
+  shopStatusHistory,
   users,
 } from '../../db/schema';
 import { todayIsoDate } from '../../utils/dates';
@@ -23,14 +25,19 @@ function roundMoney(value: number): number {
 
 export function computeProjectFinancials(
   projectAmountRaw: string | number | null | undefined,
-  paidAmountRaw: string | number | null | undefined
+  paidAmountRaw: string | number | null | undefined,
+  extraAmountRaw: string | number | null | undefined = 0
 ): {
+  baseProjectAmount: number;
+  extraProjectAmount: number;
   projectAmount: number;
   paidAmount: number;
   unpaidAmount: number;
   paymentStatus: ProjectPaymentStatus;
 } {
-  const projectAmount = roundMoney(Number(projectAmountRaw ?? 0));
+  const baseProjectAmount = roundMoney(Number(projectAmountRaw ?? 0));
+  const extraProjectAmount = roundMoney(Number(extraAmountRaw ?? 0));
+  const projectAmount = roundMoney(baseProjectAmount + extraProjectAmount);
   const paidAmount = roundMoney(Number(paidAmountRaw ?? 0));
   const unpaidAmount = Math.max(0, roundMoney(projectAmount - paidAmount));
 
@@ -44,6 +51,8 @@ export function computeProjectFinancials(
   }
 
   return {
+    baseProjectAmount,
+    extraProjectAmount,
     projectAmount,
     paidAmount,
     unpaidAmount,
@@ -57,6 +66,7 @@ export async function listProjectsForRole(
     employeeId: string | null;
     status?: string;
     search?: string;
+    year?: number;
   } & PaginationQuery
 ) {
   let rows;
@@ -107,7 +117,14 @@ export async function listProjectsForRole(
   }
 
   if (isHistoryCompletedUnpaid) {
-    rows = rows.filter((r) => computeProjectFinancials(r.projectAmount, r.paidAmount).unpaidAmount > 0);
+    rows = rows.filter((r) => computeProjectFinancials(r.projectAmount, r.paidAmount, r.extraProjectAmount).unpaidAmount > 0);
+  }
+
+  if (params.year) {
+    rows = rows.filter((row) => {
+      const relevantDate = row.completedAt ?? row.cancelledAt ?? row.updatedAt;
+      return relevantDate.getFullYear() === params.year;
+    });
   }
 
   const paged = paginateArray(rows, params);
@@ -142,7 +159,7 @@ export async function listProjectsForRole(
     const completedCount = visibleTasks.filter((t) => t.status === 'Completed').length;
     const totalCount = visibleTasks.length;
     const progress = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-    const financials = computeProjectFinancials(p.projectAmount, p.paidAmount);
+    const financials = computeProjectFinancials(p.projectAmount, p.paidAmount, p.extraProjectAmount);
 
     return {
       ...p,
@@ -199,7 +216,6 @@ export async function moveProjectToDevelopment(
     startDate: string;
     estimatedEndDate: string;
     developerIds: string[];
-    projectAmount: number;
   },
   adminUserId: string
 ) {
@@ -211,22 +227,6 @@ export async function moveProjectToDevelopment(
   if (input.estimatedEndDate < input.startDate) {
     throw new BadRequestError('Estimated End Date cannot precede Start Date');
   }
-  const nextProjectAmount = roundMoney(input.projectAmount);
-  if (!Number.isFinite(nextProjectAmount) || nextProjectAmount < 0) {
-    throw new BadRequestError('Project Amount must be a valid non-negative number', [
-      { field: 'projectAmount', message: 'Project Amount cannot be negative' },
-    ]);
-  }
-  const existingPaid = roundMoney(Number(proj.paidAmount ?? 0));
-  if (nextProjectAmount < existingPaid) {
-    throw new BadRequestError('Project Amount cannot be less than already paid amount', [
-      {
-        field: 'projectAmount',
-        message: `Project Amount must be at least ₹${existingPaid.toFixed(2)}`,
-      },
-    ]);
-  }
-
   // Verify every assigned employee is strictly a DEVELOPER
   const devRows = await db
     .select({ id: employees.id, role: users.role })
@@ -248,13 +248,14 @@ export async function moveProjectToDevelopment(
       .update(projects)
       .set({
         status: 'On Development',
-        projectAmount: nextProjectAmount.toFixed(2),
         startDate: input.startDate,
         estimatedEndDate: input.estimatedEndDate,
         updatedAt: new Date(),
       })
-      .where(eq(projects.id, projectId))
+      .where(and(eq(projects.id, projectId), eq(projects.status, 'On Hold')))
       .returning();
+
+    if (!saved) throw new BadRequestError('Only On Hold projects can be moved to Development');
 
     await tx.delete(projectDevelopers).where(eq(projectDevelopers.projectId, projectId));
     await tx.insert(projectDevelopers).values(
@@ -265,18 +266,29 @@ export async function moveProjectToDevelopment(
       }))
     );
 
-    if (nextProjectAmount > 0) {
-      await tx.insert(projectTransactions).values({
-        projectId,
-        shopId: proj.sourceShopId,
-        transactionDate: todayIsoDate(),
-        transactionType: 'Initial Amount',
-        description: 'Initial project amount set on Move to Development',
-        amount: nextProjectAmount.toFixed(2),
-        paymentMode: 'Project Quote',
-        referenceNumber: '',
-        addedBy: adminUserId,
-      });
+    let [shop] = saved.sourceShopId
+      ? await tx.select().from(shops).where(eq(shops.id, saved.sourceShopId)).limit(1)
+      : [];
+    if (!shop) {
+      const legacyShops = await tx.select().from(shops).where(sql`lower(trim(${shops.shopName})) = ${saved.clientName.trim().toLowerCase()}`).limit(2);
+      if (legacyShops.length === 1) shop = legacyShops[0];
+    }
+    if (shop && shop.status !== 'On Development') {
+      const [updatedShop] = await tx.update(shops).set({
+        status: 'On Development',
+        isArchived: false,
+        archivedAt: null,
+        updatedAt: new Date(),
+      }).where(and(eq(shops.id, shop.id), ne(shops.status, 'On Development'))).returning({ id: shops.id });
+      if (updatedShop) {
+        await tx.insert(shopStatusHistory).values({
+          shopId: shop.id,
+          fromStatus: shop.status,
+          toStatus: 'On Development',
+          remark: 'Automatically updated when linked project moved from On Hold to Development',
+          changedBy: adminUserId,
+        });
+      }
     }
 
     return saved;
@@ -287,15 +299,16 @@ export async function moveProjectToDevelopment(
     module: 'PROJECTS',
     entityType: 'project',
     entityId: projectId,
-    description: `Moved "${updated.name}" to On Development (${input.developerIds.length} developers, Amount ₹${nextProjectAmount.toFixed(2)})`,
+    description: `Moved "${updated.name}" to On Development (${input.developerIds.length} developers)`,
     statusLabel: 'On Development',
   });
   await cache.del(CacheKeys.dashboardAdmin());
+  await cache.del(CacheKeys.dashboardSalesManager());
   await cache.delByPrefix('kpi:dev:');
 
   return {
     ...updated,
-    ...computeProjectFinancials(updated.projectAmount, updated.paidAmount),
+    ...computeProjectFinancials(updated.projectAmount, updated.paidAmount, updated.extraProjectAmount),
   };
 }
 
@@ -380,13 +393,16 @@ export async function getProjectDetailsForRole(params: {
           .from(projectTransactions)
           .innerJoin(users, eq(users.id, projectTransactions.addedBy))
           .leftJoin(employees, eq(employees.userId, users.id))
-          .where(eq(projectTransactions.projectId, params.projectId))
+          .where(and(
+            eq(projectTransactions.projectId, params.projectId),
+            inArray(projectTransactions.transactionType, ['Payment', 'Deduction'])
+          ))
           .orderBy(desc(projectTransactions.transactionDate), desc(projectTransactions.createdAt))
       : [];
 
   const completed = tasks.filter((t) => t.status === 'Completed').length;
   const total = tasks.length;
-  const financials = computeProjectFinancials(proj.projectAmount, proj.paidAmount);
+  const financials = computeProjectFinancials(proj.projectAmount, proj.paidAmount, proj.extraProjectAmount);
 
   return {
     project: {
@@ -423,17 +439,54 @@ export async function getProjectDetailsForRole(params: {
 export async function completeProject(projectId: string, adminUserId: string) {
   const [proj] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
   if (!proj) throw new NotFoundError('Project not found');
-  if (proj.status !== 'On Development') {
+  const wasAlreadyCompleted = proj.status === 'Completed';
+  if (!wasAlreadyCompleted && proj.status !== 'On Development') {
     throw new BadRequestError('Only On Development projects can be marked Completed');
   }
 
-  const [updated] = await db
-    .update(projects)
-    .set({ status: 'Completed', completedAt: new Date(), updatedAt: new Date() })
-    .where(eq(projects.id, projectId))
-    .returning();
+  const updated = await db.transaction(async (tx) => {
+    const now = new Date();
+    const [saved] = wasAlreadyCompleted
+      ? [proj]
+      : await tx
+          .update(projects)
+          .set({ status: 'Completed', completedAt: proj.completedAt ?? now, updatedAt: now })
+          .where(and(eq(projects.id, projectId), eq(projects.status, 'On Development')))
+          .returning();
+    if (!saved) return (await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1))[0]!;
 
-  await recordAuditLog({
+    let [shop] = proj.sourceShopId
+      ? await tx.select().from(shops).where(eq(shops.id, proj.sourceShopId)).limit(1)
+      : [];
+    if (!shop) {
+      const legacyShops = await tx.select().from(shops).where(sql`lower(trim(${shops.shopName})) = ${proj.clientName.trim().toLowerCase()}`).limit(2);
+      if (legacyShops.length === 1) shop = legacyShops[0];
+    }
+    if (shop) {
+      if (shop.status !== 'Completed') {
+        const [transitionedShop] = await tx.update(shops).set({
+          status: 'Completed',
+          isArchived: true,
+          archivedAt: shop.archivedAt ?? now,
+          updatedAt: now,
+        }).where(and(eq(shops.id, shop.id), ne(shops.status, 'Completed'))).returning({ id: shops.id });
+        if (transitionedShop) {
+          await tx.insert(shopStatusHistory).values({
+            shopId: shop.id,
+            fromStatus: shop.status,
+            toStatus: 'Completed',
+            remark: 'Automatically marked Completed with linked development project',
+            changedBy: adminUserId,
+          });
+        }
+      } else if (!shop.isArchived) {
+        await tx.update(shops).set({ isArchived: true, archivedAt: shop.archivedAt ?? now, updatedAt: now }).where(eq(shops.id, shop.id));
+      }
+    }
+    return saved;
+  });
+
+  if (!wasAlreadyCompleted) await recordAuditLog({
     actorId: adminUserId,
     module: 'PROJECTS',
     entityType: 'project',
@@ -442,33 +495,8 @@ export async function completeProject(projectId: string, adminUserId: string) {
     statusLabel: 'Completed',
   });
   await cache.del(CacheKeys.dashboardAdmin());
-  await cache.delByPrefix('kpi:dev:');
-
-  return updated;
-}
-
-export async function cancelProject(projectId: string, adminUserId: string) {
-  const [proj] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
-  if (!proj) throw new NotFoundError('Project not found');
-  if (proj.status === 'Cancelled' || proj.status === 'Completed') {
-    throw new BadRequestError('Archived project cannot be cancelled');
-  }
-
-  const [updated] = await db
-    .update(projects)
-    .set({ status: 'Cancelled', cancelledAt: new Date(), updatedAt: new Date() })
-    .where(eq(projects.id, projectId))
-    .returning();
-
-  await recordAuditLog({
-    actorId: adminUserId,
-    module: 'PROJECTS',
-    entityType: 'project',
-    entityId: projectId,
-    description: `Cancelled project "${updated.name}"`,
-    statusLabel: 'Cancelled',
-  });
-  await cache.del(CacheKeys.dashboardAdmin());
+  await cache.del(CacheKeys.dashboardSalesManager());
+  await cache.delByPrefix('kpi:project:');
   await cache.delByPrefix('kpi:dev:');
 
   return updated;
@@ -500,37 +528,50 @@ export async function restoreProject(
     ]);
   }
 
-  const currentProjectAmount = roundMoney(Number(proj.projectAmount ?? 0));
-  const nextProjectAmount = roundMoney(currentProjectAmount + extraAmount);
+  const currentExtraAmount = roundMoney(Number(proj.extraProjectAmount ?? 0));
+  const nextExtraAmount = roundMoney(currentExtraAmount + extraAmount);
+  const totalAmount = roundMoney(Number(proj.projectAmount ?? 0) + nextExtraAmount);
+  const nextProjectAmount = totalAmount;
 
   const updated = await db.transaction(async (tx) => {
     const [saved] = await tx
       .update(projects)
       .set({
         status: 'On Development',
-        projectAmount: nextProjectAmount.toFixed(2),
+        extraProjectAmount: nextExtraAmount.toFixed(2),
         startDate: input.startDate,
         estimatedEndDate: input.estimatedEndDate,
         completedAt: null,
         cancelledAt: null,
         updatedAt: new Date(),
       })
-      .where(eq(projects.id, projectId))
+      .where(and(eq(projects.id, projectId), inArray(projects.status, ['Completed', 'Cancelled'])))
       .returning();
 
-    if (extraAmount > 0) {
-      await tx.insert(projectTransactions).values({
-        projectId,
-        shopId: proj.sourceShopId,
-        transactionDate: todayIsoDate(),
-        transactionType: 'Extra Amount',
-        description:
-          input.extraAmountNote?.trim() || 'Extra amount added during project restore',
-        amount: extraAmount.toFixed(2),
-        paymentMode: 'Project Revision',
-        referenceNumber: '',
-        addedBy: adminUserId,
-      });
+    if (!saved) throw new BadRequestError('Project status changed before it could be restored');
+
+    let [shop] = saved.sourceShopId
+      ? await tx.select().from(shops).where(eq(shops.id, saved.sourceShopId)).limit(1)
+      : [];
+    if (!shop) {
+      const legacyShops = await tx.select().from(shops)
+        .where(sql`lower(trim(${shops.shopName})) = ${saved.clientName.trim().toLowerCase()}`)
+        .limit(2);
+      if (legacyShops.length === 1) shop = legacyShops[0];
+    }
+    if (shop && shop.status !== 'On Development') {
+      const [transitionedShop] = await tx.update(shops).set({
+        status: 'On Development', isArchived: false, archivedAt: null, updatedAt: new Date(),
+      }).where(and(eq(shops.id, shop.id), ne(shops.status, 'On Development'))).returning({ id: shops.id });
+      if (transitionedShop) {
+        await tx.insert(shopStatusHistory).values({
+          shopId: shop.id, fromStatus: shop.status, toStatus: 'On Development',
+          remark: 'Automatically updated when linked historical project was restored',
+          changedBy: adminUserId,
+        });
+      }
+    } else if (shop?.isArchived) {
+      await tx.update(shops).set({ isArchived: false, archivedAt: null, updatedAt: new Date() }).where(eq(shops.id, shop.id));
     }
 
     return saved;
@@ -548,25 +589,109 @@ export async function restoreProject(
     statusLabel: 'Restored',
   });
   await cache.del(CacheKeys.dashboardAdmin());
+  await cache.del(CacheKeys.dashboardSalesManager());
   await cache.delByPrefix('kpi:dev:');
 
   return {
     ...updated,
-    ...computeProjectFinancials(updated.projectAmount, updated.paidAmount),
+    ...computeProjectFinancials(updated.projectAmount, updated.paidAmount, updated.extraProjectAmount),
   };
+}
+
+function transactionCents(value: string | number): number {
+  return Math.round(Number(value) * 100);
+}
+
+function transactionImpact(type: string, cents: number): number {
+  return type === 'Deduction' ? -cents : cents;
+}
+
+export async function updateProjectTransaction(
+  projectId: string,
+  transactionId: string,
+  input: { transactionDate: string; amount: number; paymentMode: string; referenceNumber?: string; description?: string },
+  adminUserId: string
+) {
+  const amountCents = transactionCents(input.amount);
+  if (!Number.isFinite(amountCents) || amountCents <= 0) throw new BadRequestError('Amount must be greater than 0');
+  const result = await db.transaction(async (tx) => {
+    const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+    const [entry] = await tx.select().from(projectTransactions).where(and(eq(projectTransactions.id, transactionId), eq(projectTransactions.projectId, projectId))).limit(1);
+    if (!project || !entry) throw new NotFoundError('Project transaction not found');
+    if (!['Payment', 'Deduction'].includes(entry.transactionType)) throw new BadRequestError('Only payment transactions can be edited');
+    if (['Cheque', 'Card', 'Adjustment'].includes(input.paymentMode) && input.paymentMode !== entry.paymentMode) {
+      throw new BadRequestError('This payment mode is available only on historical transactions');
+    }
+    const paid = transactionCents(project.paidAmount);
+    const total = transactionCents(project.projectAmount) + transactionCents(project.extraProjectAmount);
+    const nextPaid = paid + transactionImpact(entry.transactionType, amountCents) - transactionImpact(entry.transactionType, transactionCents(entry.amount));
+    if (nextPaid < 0 || nextPaid > total) throw new BadRequestError('Updated amount would make project paid amount invalid');
+    const [updated] = await tx.update(projectTransactions).set({
+      transactionDate: input.transactionDate,
+      amount: (amountCents / 100).toFixed(2),
+      paymentMode: input.paymentMode.trim(),
+      referenceNumber: input.referenceNumber?.trim() ?? '',
+      description: input.description?.trim() ?? '',
+    }).where(eq(projectTransactions.id, transactionId)).returning();
+    const [updatedProject] = await tx.update(projects).set({ paidAmount: (nextPaid / 100).toFixed(2), updatedAt: new Date() }).where(eq(projects.id, projectId)).returning();
+    return { updated, updatedProject };
+  });
+  await recordAuditLog({ actorId: adminUserId, module: 'PROJECTS', entityType: 'project_transaction', entityId: transactionId, description: `Edited payment transaction on project "${result.updatedProject.name}"`, statusLabel: 'Updated' });
+  await cache.del(CacheKeys.dashboardAdmin());
+  return { transaction: result.updated, project: { ...result.updatedProject, ...computeProjectFinancials(result.updatedProject.projectAmount, result.updatedProject.paidAmount, result.updatedProject.extraProjectAmount) } };
+}
+
+export async function deleteProjectTransaction(projectId: string, transactionId: string, adminUserId: string) {
+  const result = await db.transaction(async (tx) => {
+    const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+    const [entry] = await tx.select().from(projectTransactions).where(and(eq(projectTransactions.id, transactionId), eq(projectTransactions.projectId, projectId))).limit(1);
+    if (!project || !entry) throw new NotFoundError('Project transaction not found');
+    if (!['Payment', 'Deduction'].includes(entry.transactionType)) throw new BadRequestError('Only payment transactions can be deleted');
+    const nextPaid = transactionCents(project.paidAmount) - transactionImpact(entry.transactionType, transactionCents(entry.amount));
+    if (nextPaid < 0) throw new BadRequestError('Deleting this entry would make paid amount negative');
+    await tx.delete(projectTransactions).where(eq(projectTransactions.id, transactionId));
+    const [updatedProject] = await tx.update(projects).set({ paidAmount: (nextPaid / 100).toFixed(2), updatedAt: new Date() }).where(eq(projects.id, projectId)).returning();
+    return { project: updatedProject, entry };
+  });
+  await recordAuditLog({ actorId: adminUserId, module: 'PROJECTS', entityType: 'project_transaction', entityId: transactionId, description: `Deleted ${result.entry.transactionType} of ₹${Number(result.entry.amount).toFixed(2)} from project "${result.project.name}"`, statusLabel: 'Deleted' });
+  await cache.del(CacheKeys.dashboardAdmin());
+  return { deleted: true, project: { ...result.project, ...computeProjectFinancials(result.project.projectAmount, result.project.paidAmount, result.project.extraProjectAmount) } };
+}
+
+export async function updateProject(
+  projectId: string,
+  input: { name: string; clientName: string; description: string; startDate: string | null; estimatedEndDate: string | null; projectAmount: number; extraProjectAmount: number },
+  adminUserId: string
+) {
+  const [existing] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+  if (!existing) throw new NotFoundError('Project not found');
+  if (existing.status !== 'On Development') throw new BadRequestError('Only On Development projects can be edited here');
+  if (input.startDate && input.estimatedEndDate && input.estimatedEndDate < input.startDate) throw new BadRequestError('Estimated End Date cannot precede Start Date');
+  const base = roundMoney(input.projectAmount);
+  const extra = roundMoney(input.extraProjectAmount);
+  const total = roundMoney(base + extra);
+  if (base < 0 || extra < 0 || total < roundMoney(Number(existing.paidAmount))) throw new BadRequestError('Estimated total cannot be less than the paid amount');
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx.update(projects).set({ name: input.name.trim(), clientName: input.clientName.trim(), description: input.description.trim(), startDate: input.startDate, estimatedEndDate: input.estimatedEndDate, projectAmount: base.toFixed(2), extraProjectAmount: extra.toFixed(2), updatedAt: new Date() }).where(eq(projects.id, projectId)).returning();
+    return row;
+  });
+  await recordAuditLog({ actorId: adminUserId, module: 'PROJECTS', entityType: 'project', entityId: projectId, description: `Updated project "${updated.name}"`, statusLabel: updated.status });
+  await cache.del(CacheKeys.dashboardAdmin());
+  return { ...updated, ...computeProjectFinancials(updated.projectAmount, updated.paidAmount, updated.extraProjectAmount) };
 }
 
 export async function createProjectTransaction(
   projectId: string,
   input: {
-    transactionType: 'Payment' | 'Deduction';
+    transactionType: 'Payment';
     transactionDate: string;
     amount: number;
     paymentMode: string;
     referenceNumber?: string;
     description?: string;
   },
-  adminUserId: string
+  adminUserId: string,
+  shopIdOverride?: string
 ) {
   const amt = roundMoney(input.amount);
   if (!Number.isFinite(amt) || amt <= 0) {
@@ -587,7 +712,7 @@ export async function createProjectTransaction(
       throw new BadRequestError('Cannot record transactions on a Cancelled project');
     }
 
-    const projectAmount = roundMoney(Number(proj.projectAmount ?? 0));
+    const projectAmount = roundMoney(Number(proj.projectAmount ?? 0) + Number(proj.extraProjectAmount ?? 0));
     const currentPaid = roundMoney(Number(proj.paidAmount ?? 0));
     const currentUnpaid = Math.max(0, roundMoney(projectAmount - currentPaid));
 
@@ -632,7 +757,7 @@ export async function createProjectTransaction(
       .insert(projectTransactions)
       .values({
         projectId,
-        shopId: proj.sourceShopId,
+        shopId: shopIdOverride ?? proj.sourceShopId,
         transactionDate: input.transactionDate,
         transactionType: input.transactionType,
         description: input.description?.trim() ?? '',
@@ -674,7 +799,8 @@ export async function createProjectTransaction(
       ...result.updatedProject,
       ...computeProjectFinancials(
         result.updatedProject.projectAmount,
-        result.updatedProject.paidAmount
+        result.updatedProject.paidAmount,
+        result.updatedProject.extraProjectAmount
       ),
     },
   };
@@ -682,7 +808,7 @@ export async function createProjectTransaction(
 
 export async function updateProjectStatus(
   projectId: string,
-  status: 'On Hold' | 'On Development' | 'Completed' | 'Cancelled',
+  status: 'On Hold' | 'On Development' | 'Completed',
   adminUserId: string
 ) {
   const [proj] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
@@ -690,8 +816,6 @@ export async function updateProjectStatus(
   if (proj.status === status) return proj;
 
   if (status === 'Completed') return completeProject(projectId, adminUserId);
-  if (status === 'Cancelled') return cancelProject(projectId, adminUserId);
-
   if (status === 'On Development') {
     if (proj.status === 'Completed' || proj.status === 'Cancelled') {
       if (!proj.startDate || !proj.estimatedEndDate) {

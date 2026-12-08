@@ -61,6 +61,7 @@ export const projects = pgTable(
     sourceShopId: uuid('source_shop_id').references(() => shops.id, { onDelete: 'set null' }),
     status: projectStatusEnum('status').notNull().default('On Hold'),
     projectAmount: numeric('project_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    extraProjectAmount: numeric('extra_project_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
     paidAmount: numeric('paid_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
     startDate: date('start_date'),
     estimatedEndDate: date('estimated_end_date'),

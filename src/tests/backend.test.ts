@@ -7,7 +7,7 @@ import { signAccessToken, verifyAccessToken } from '../utils/jwt';
 import { generateTemporaryPassword, hashPassword, verifyPassword } from '../utils/password';
 
 describe('LoopSpring Backend Core & Security Tests', () => {
-  it('enforces the exact 10 canonical shop statuses', () => {
+  it('includes the canonical shop statuses and Cancelled', () => {
     expect(SHOP_STATUSES).toEqual([
       'Not Discussed',
       'Discussed',
@@ -19,6 +19,7 @@ describe('LoopSpring Backend Core & Security Tests', () => {
       'Lost',
       'Closed',
       'Already Exists',
+      'Cancelled',
     ]);
   });
 

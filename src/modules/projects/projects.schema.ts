@@ -16,7 +16,6 @@ export const MoveToDevelopmentBodySchema = t.Object({
   startDate: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
   estimatedEndDate: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
   developerIds: t.Array(t.String({ format: 'uuid' }), { minItems: 1 }),
-  projectAmount: t.Number({ minimum: 0 }),
 });
 
 export const RestoreProjectBodySchema = t.Object({
@@ -27,12 +26,34 @@ export const RestoreProjectBodySchema = t.Object({
 });
 
 export const CreateProjectTransactionBodySchema = t.Object({
-  transactionType: t.Union([t.Literal('Payment'), t.Literal('Deduction')]),
+  transactionType: t.Literal('Payment'),
   transactionDate: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
   amount: t.Number({ minimum: 0.01 }),
-  paymentMode: t.String({ minLength: 2, maxLength: 40 }),
+  paymentMode: t.Union([t.Literal('Bank Transfer'), t.Literal('UPI'), t.Literal('Cash')]),
   referenceNumber: t.Optional(t.String({ maxLength: 120 })),
   description: t.Optional(t.String({ maxLength: 500 })),
+});
+
+export const UpdateProjectTransactionBodySchema = t.Object({
+  transactionDate: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
+  amount: t.Number({ minimum: 0.01 }),
+  paymentMode: t.Union([
+    t.Literal('Bank Transfer'), t.Literal('UPI'), t.Literal('Cash'),
+    // Accepted only to preserve an unchanged historical transaction mode.
+    t.Literal('Cheque'), t.Literal('Card'), t.Literal('Adjustment'),
+  ]),
+  referenceNumber: t.Optional(t.String({ maxLength: 120 })),
+  description: t.Optional(t.String({ maxLength: 500 })),
+});
+
+export const UpdateProjectBodySchema = t.Object({
+  name: t.String({ minLength: 2, maxLength: 200 }),
+  clientName: t.String({ minLength: 2, maxLength: 200 }),
+  description: t.String({ maxLength: 2000 }),
+  startDate: t.Union([t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }), t.Null()]),
+  estimatedEndDate: t.Union([t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }), t.Null()]),
+  projectAmount: t.Number({ minimum: 0 }),
+  extraProjectAmount: t.Number({ minimum: 0 }),
 });
 
 export const CreateTaskBodySchema = t.Object({
@@ -89,7 +110,6 @@ export const UpdateProjectStatusBodySchema = t.Object({
     t.Literal(PROJECT_STATUSES[0]),
     t.Literal(PROJECT_STATUSES[1]),
     t.Literal(PROJECT_STATUSES[2]),
-    t.Literal(PROJECT_STATUSES[3]),
   ]),
 });
 

@@ -9,6 +9,7 @@ export const SHOP_STATUSES = [
   'Lost',
   'Closed',
   'Already Exists',
+  'Cancelled',
 ] as const;
 
 export type ShopStatus = (typeof SHOP_STATUSES)[number];
@@ -30,12 +31,12 @@ export const SHOP_EDIT_STATUSES = [
   'In Future',
   'Not Interested',
   'On Development',
-  'Completed',
   'Lost',
   'Already Exists',
+  'Cancelled',
 ] as const;
 
-export const SALES_HISTORY_OUTCOME_STATUSES = ['Completed', 'Lost'] as const;
+export const SALES_HISTORY_OUTCOME_STATUSES = ['Completed', 'Lost', 'Cancelled'] as const;
 
 export const PROJECT_PAYMENT_STATUSES = ['Unpaid', 'Partially Paid', 'Fully Paid'] as const;
 export type ProjectPaymentStatus = (typeof PROJECT_PAYMENT_STATUSES)[number];

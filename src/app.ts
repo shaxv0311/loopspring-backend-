@@ -4,6 +4,7 @@ import { Elysia } from 'elysia';
 import { env } from './config/env';
 import { authRoutes } from './modules/auth/auth.routes';
 import { healthRoutes } from './modules/health/health.routes';
+import { metadataRoutes } from './modules/metadata/metadata.routes';
 import { myHrRoutes } from './modules/my-hr/my-hr.routes';
 import { officeRoutes } from './modules/office/office.routes';
 import { projectsRoutes } from './modules/projects/projects.routes';
@@ -17,17 +18,9 @@ import { AppError } from './utils/errors';
 import { formatElysiaValidationError } from './utils/validation-formatter';
 
 export function createApp() {
-  return new Elysia()
-    .use(
-      cors({
-        origin: env.CORS_ORIGIN,
-        credentials: true,
-        allowedHeaders: ['Content-Type', 'Authorization'],
-        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      })
-    )
-    .use(
-      swagger({
+  const apiDocs = env.NODE_ENV === 'production'
+    ? new Elysia()
+    : swagger({
         path: '/docs',
         documentation: {
           info: {
@@ -46,8 +39,24 @@ export function createApp() {
             { name: 'Settings', description: 'User settings & Admin password resets' },
           ],
         },
+      });
+
+  return new Elysia()
+    .use(
+      cors({
+        origin: env.CORS_ORIGIN,
+        credentials: true,
+        allowedHeaders: ['Content-Type', 'Authorization'],
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       })
     )
+    .use(apiDocs)
+    .onAfterHandle(({ set }) => {
+      set.headers['x-content-type-options'] = 'nosniff';
+      set.headers['x-frame-options'] = 'DENY';
+      set.headers['referrer-policy'] = 'no-referrer';
+      set.headers['permissions-policy'] = 'camera=(), microphone=(), geolocation=()';
+    })
     .onError(({ code, error, set }) => {
       if (error instanceof AppError) {
         set.status = error.statusCode;
@@ -111,6 +120,7 @@ export function createApp() {
     .group('/api', (app) =>
       app
         .use(healthRoutes)
+        .use(metadataRoutes)
         .use(authRoutes)
         .use(officeRoutes)
         .use(myHrRoutes)

@@ -16,6 +16,7 @@ export const ShopStatusSchema = t.Union([
   t.Literal(SHOP_STATUSES[7]),
   t.Literal(SHOP_STATUSES[8]),
   t.Literal(SHOP_STATUSES[9]),
+  t.Literal(SHOP_STATUSES[10]),
 ]);
 
 export const ActiveShopEditStatusSchema = t.Union([
@@ -47,6 +48,7 @@ export const CreateShopBodySchema = t.Object({
   followUpDate: t.Optional(t.Union([t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }), t.Null()])),
   lastEnquiredDate: t.Optional(t.Union([t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }), t.Null()])),
   clientRemark: t.Optional(t.String({ maxLength: 1000 })),
+  extraProjectAmount: t.Optional(t.Number({ minimum: 0 })),
   salesPersonType: t.Optional(SalesPersonTypeSchema),
   salesPersonEmployeeId: t.Optional(t.Union([t.String({ format: 'uuid' }), t.Null()])),
   salesPersonName: t.Optional(t.Union([t.String({ maxLength: 160 }), t.Null()])),
@@ -61,6 +63,19 @@ export const UpdateExecutiveShopBodySchema = t.Object({
   contactNumber: t.String({ minLength: 6, maxLength: 32 }),
   address: t.String({ minLength: 2, maxLength: 500 }),
   initialRemark: t.Optional(t.String({ maxLength: 1000 })),
+  extraProjectAmount: t.Optional(t.Number({ minimum: 0, maximum: 9999999999.99 })),
+});
+
+export const ReopenShopBodySchema = t.Object({
+  extraProjectAmount: t.Optional(t.Number({ minimum: 0, maximum: 9999999999.99 })),
+  extraProjectDescription: t.Optional(t.String({ maxLength: 2000 })),
+});
+
+export const CreateShopPaymentBodySchema = t.Object({
+  transactionDate: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
+  amount: t.Number({ minimum: 0.01 }),
+  paymentMode: t.Union([t.Literal('Bank Transfer'), t.Literal('UPI'), t.Literal('Cash')]),
+  description: t.Optional(t.String({ maxLength: 500 })),
 });
 
 export const AssignDailyShopsBodySchema = t.Object({
@@ -76,7 +91,16 @@ export const SyncDailyAssignmentsBodySchema = t.Object({
 });
 
 export const LogVisitBodySchema = t.Object({
-  status: ActiveShopEditStatusSchema,
+  status: t.Union([
+    t.Literal(SHOP_EDIT_STATUSES[0]),
+    t.Literal(SHOP_EDIT_STATUSES[1]),
+    t.Literal(SHOP_EDIT_STATUSES[2]),
+    t.Literal(SHOP_EDIT_STATUSES[3]),
+    t.Literal(SHOP_EDIT_STATUSES[4]),
+    t.Literal(SHOP_EDIT_STATUSES[5]),
+    t.Literal(SHOP_EDIT_STATUSES[6]),
+    t.Literal(SHOP_EDIT_STATUSES[7]),
+  ]),
   remark: t.String({ minLength: 1, maxLength: 1000 }),
   followUpRequired: t.Optional(t.Boolean()),
   followUpDate: t.Optional(t.Union([t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }), t.Null()])),
@@ -89,6 +113,7 @@ export const SubmitExecutiveShopBodySchema = t.Object({
   contactNumber: t.String({ minLength: 6, maxLength: 32 }),
   address: t.String({ minLength: 2, maxLength: 500 }),
   initialRemark: t.Optional(t.String({ maxLength: 1000 })),
+  extraProjectAmount: t.Optional(t.Number({ minimum: 0, maximum: 9999999999.99 })),
 });
 
 export const ReviewExecutiveShopBodySchema = t.Object({
@@ -107,14 +132,28 @@ export const QuotationLineItemSchema = t.Object({
   total: t.Optional(t.Number({ minimum: 0 })),
 });
 
+export const QuotationDescriptionPointSchema = t.Object({
+  description: t.String({ minLength: 1, maxLength: 1000 }),
+  amount: t.Optional(t.Union([t.Number({ minimum: 0, maximum: 9999999999.99 }), t.Null()])),
+});
+
 export const CreateQuotationBodySchema = t.Object({
   shopId: t.Optional(t.Union([t.String({ format: 'uuid' }), t.Null()])),
   clientName: t.String({ minLength: 2, maxLength: 200 }),
   clientContact: t.String({ minLength: 2, maxLength: 200 }),
-  projectDescription: t.String({ minLength: 5, maxLength: 4000 }),
-  quotedAmount: t.Number({ minimum: 0 }),
-  workingDays: t.Integer({ minimum: 1 }),
+  clientEmail: t.Optional(t.Union([t.String({ format: 'email', maxLength: 254 }), t.Literal(''), t.Null()])),
+  clientAddress: t.Optional(t.Union([t.String({ maxLength: 5000 }), t.Null()])),
+  salespersonName: t.Optional(t.Union([t.String({ maxLength: 160 }), t.Null()])),
+  salespersonPhone: t.Optional(t.Union([t.String({ maxLength: 32 }), t.Null()])),
+  projectName: t.Optional(t.Union([t.String({ maxLength: 200 }), t.Null()])),
+  projectAmount: t.Optional(t.Number({ minimum: 0, maximum: 9999999999.99 })),
+  projectTimeline: t.Optional(t.Union([t.String({ maxLength: 100 }), t.Null()])),
+  projectDescription: t.Optional(t.String({ minLength: 1, maxLength: 4000 })),
+  descriptionPoints: t.Optional(t.Array(QuotationDescriptionPointSchema, { minItems: 1, maxItems: 100 })),
+  quotedAmount: t.Optional(t.Number({ minimum: 0, maximum: 9999999999.99 })),
+  workingDays: t.Optional(t.Integer({ minimum: 1 })),
   issuedDate: t.Optional(t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' })),
+  validUntil: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
   items: t.Optional(t.Array(QuotationLineItemSchema)),
 });
 

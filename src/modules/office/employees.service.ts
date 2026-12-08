@@ -147,6 +147,15 @@ export async function listSalesExecutivesDirectory() {
     .orderBy(asc(employees.fullName));
 }
 
+export async function listSalesManagersDirectory() {
+  return db
+    .select({ id: employees.id, fullName: employees.fullName, isActive: users.isActive })
+    .from(employees)
+    .innerJoin(users, eq(users.id, employees.userId))
+    .where(and(eq(users.role, ROLES.SALES_MANAGER), eq(users.isActive, true)))
+    .orderBy(asc(employees.fullName));
+}
+
 export async function createEmployee(
   input: {
     fullName: string;

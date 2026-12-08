@@ -4,7 +4,8 @@ import { authorize } from '../../middleware/rbac.middleware';
 import { todayIsoDate } from '../../utils/dates';
 import { BadRequestError } from '../../utils/errors';
 import { paginateArray } from '../../utils/pagination';
-import { listSalesExecutivesDirectory } from '../office/employees.service';
+import { listSalesExecutivesDirectory, listSalesManagersDirectory } from '../office/employees.service';
+import { getCompanyDetails } from '../settings/company-details.service';
 import {
   assignShopsToExecutive,
   syncExecutiveAssignments,
@@ -24,6 +25,7 @@ import {
   createQuotation,
   generateQuotationPdf,
   getQuotation,
+  getQuotationCompanyDetails,
   listQuotations,
   updateQuotation,
 } from './quotations.service';
@@ -38,12 +40,17 @@ import {
   UpdateExecutiveShopBodySchema,
   UpdateQuotationBodySchema,
   UpdateShopBodySchema,
+  ReopenShopBodySchema,
+  CreateShopPaymentBodySchema,
 } from './sales.schema';
 import {
   createShop,
   getShopDetails,
   listSalesHistory,
   listShops,
+  listShopTransactions,
+  createShopPayment,
+  getShopSalesPersonDetails,
   reopenShopFromHistory,
   updateShop,
 } from './shops.service';
@@ -64,10 +71,26 @@ export const salesRoutes = new Elysia({ prefix: '/sales' })
       pageSize: query.pageSize,
     });
   })
+  .get('/shops/:id/salesperson', async ({ params, headers }) => {
+    await authorize(headers, SALES_MANAGERS);
+    return getShopSalesPersonDetails(params.id);
+  })
+  .get('/managers', async ({ headers }) => {
+    await authorize(headers, SALES_MANAGERS);
+    return { items: await listSalesManagersDirectory() };
+  })
   .get('/shops/:id', async ({ params, headers }) => {
     await authorize(headers, SALES_MANAGERS);
     return getShopDetails(params.id);
   })
+  .get('/shops/:id/transactions', async ({ params, headers }) => {
+    await authorize(headers, SALES_MANAGERS);
+    return listShopTransactions(params.id);
+  })
+  .post('/shops/:id/transactions', async ({ params, body, headers }) => {
+    const user = await authorize(headers, SALES_MANAGERS);
+    return createShopPayment(params.id, body, user.userId);
+  }, { body: CreateShopPaymentBodySchema })
   .post(
     '/shops',
     async ({ body, headers }) => {
@@ -91,14 +114,15 @@ export const salesRoutes = new Elysia({ prefix: '/sales' })
       search: query.search,
       status: query.status,
       archivedDate: query.archivedDate,
+      year: query.year ? Number(query.year) : undefined,
       page: query.page,
       pageSize: query.pageSize,
     });
   })
-  .post('/shops/:id/reopen', async ({ params, headers }) => {
+  .post('/shops/:id/reopen', async ({ params, body, headers }) => {
     const user = await authorize(headers, SALES_MANAGERS);
-    return reopenShopFromHistory(params.id, user.userId);
-  })
+    return reopenShopFromHistory(params.id, body, user.userId);
+  }, { body: ReopenShopBodySchema })
   // Sales Executives Directory (Admin & Sales Manager — excludes sensitive HR fields)
   .get('/executives', async ({ query, headers }) => {
     await authorize(headers, SALES_MANAGERS);
@@ -245,6 +269,14 @@ export const salesRoutes = new Elysia({ prefix: '/sales' })
   .get('/quotations', async ({ query, headers }) => {
     await authorize(headers, SALES_MANAGERS);
     return paginateArray(await listQuotations(query.search), query);
+  })
+  .get('/quotations/company-details', async ({ headers }) => {
+    await authorize(headers, SALES_MANAGERS);
+    return getCompanyDetails();
+  })
+  .get('/quotations/:id/company-details', async ({ params, headers }) => {
+    await authorize(headers, SALES_MANAGERS);
+    return getQuotationCompanyDetails(params.id);
   })
   .get('/quotations/:id', async ({ params, headers }) => {
     await authorize(headers, SALES_MANAGERS);

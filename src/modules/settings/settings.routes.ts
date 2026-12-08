@@ -3,6 +3,7 @@ import { ROLES } from '../../constants/roles';
 import { authorize } from '../../middleware/rbac.middleware';
 import { paginateArray } from '../../utils/pagination';
 import {
+  UpdateCompanyDetailsBodySchema,
   ChangePasswordBodySchema,
   ResolveResetBodySchema,
   UpdatePreferencesBodySchema,
@@ -13,6 +14,7 @@ import {
   updateOwnPreferences,
   updateOwnProfile,
 } from './settings.service';
+import { getCompanyDetails, updateCompanyDetails } from './company-details.service';
 import {
   dismissPasswordResetRequest,
   listPasswordResetRequests,
@@ -20,6 +22,18 @@ import {
 } from './password-resets.service';
 
 export const settingsRoutes = new Elysia({ prefix: '/settings' })
+  .get('/company-details', async ({ headers }) => {
+    await authorize(headers, [ROLES.ADMIN]);
+    return getCompanyDetails();
+  })
+  .patch(
+    '/company-details',
+    async ({ body, headers }) => {
+      const user = await authorize(headers, [ROLES.ADMIN]);
+      return updateCompanyDetails(body, user.userId);
+    },
+    { body: UpdateCompanyDetailsBodySchema }
+  )
   .patch(
     '/profile',
     async ({ body, headers }) => {

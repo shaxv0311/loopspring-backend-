@@ -20,6 +20,7 @@ import {
 } from '../../constants/statuses';
 import { users } from './auth.schema';
 import { employees } from './office.schema';
+import { companyDetailsVersions } from './company.schema';
 
 export const shopStatusEnum = pgEnum('shop_status', [
   SHOP_STATUSES[0],
@@ -32,6 +33,7 @@ export const shopStatusEnum = pgEnum('shop_status', [
   SHOP_STATUSES[7],
   SHOP_STATUSES[8],
   SHOP_STATUSES[9],
+  SHOP_STATUSES[10],
 ]);
 
 export const assignmentStatusEnum = pgEnum('assignment_status', [
@@ -54,6 +56,7 @@ export const shops = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     shopName: varchar('shop_name', { length: 200 }).notNull(),
     projectName: varchar('project_name', { length: 200 }).notNull(),
+    extraProjectAmount: numeric('extra_project_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
     spokenTo: varchar('spoken_to', { length: 160 }).notNull(),
     contactNumber: varchar('contact_number', { length: 32 }).notNull(),
     address: text('address').notNull().default(''),
@@ -145,6 +148,7 @@ export const executiveAddedShops = pgTable(
     contactNumber: varchar('contact_number', { length: 32 }).notNull(),
     address: text('address').notNull().default(''),
     initialRemark: text('initial_remark').notNull().default(''),
+    extraProjectAmount: numeric('extra_project_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
     addedBy: uuid('added_by')
       .notNull()
       .references(() => employees.id, { onDelete: 'cascade' }),
@@ -170,6 +174,11 @@ export interface QuotationLineItem {
   total: number;
 }
 
+export interface QuotationDescriptionPoint {
+  description: string;
+  amount?: number | null;
+}
+
 export const quotations = pgTable(
   'quotations',
   {
@@ -178,12 +187,22 @@ export const quotations = pgTable(
     shopId: uuid('shop_id').references(() => shops.id, { onDelete: 'set null' }),
     clientName: varchar('client_name', { length: 200 }).notNull(),
     clientContact: varchar('client_contact', { length: 200 }).notNull(),
+    clientEmail: varchar('client_email', { length: 254 }),
+    clientAddress: text('client_address'),
+    salespersonName: varchar('salesperson_name', { length: 160 }),
+    salespersonPhone: varchar('salesperson_phone', { length: 32 }),
+    projectName: varchar('project_name', { length: 200 }),
+    projectAmount: numeric('project_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    projectTimeline: varchar('project_timeline', { length: 100 }),
+    companyDetailsVersionId: uuid('company_details_version_id').references(() => companyDetailsVersions.id, { onDelete: 'set null' }),
     projectDescription: text('project_description').notNull(),
     items: jsonb('items').$type<QuotationLineItem[] | null>(),
+    descriptionPoints: jsonb('description_points').$type<QuotationDescriptionPoint[]>().notNull().default([]),
     quotedAmount: numeric('quoted_amount', { precision: 12, scale: 2 }).notNull(),
     workingDays: integer('working_days').notNull(),
     validityDays: integer('validity_days').notNull().default(15),
     issuedDate: date('issued_date').notNull(),
+    validUntil: date('valid_until').notNull(),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),

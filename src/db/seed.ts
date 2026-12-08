@@ -77,6 +77,9 @@ async function ensureUserWithEmployee(params: {
 }
 
 async function seed() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Database seeding is disabled in production. Provision production accounts through the approved admin workflow.');
+  }
   console.log('Seeding LoopSpring Enterprise Management System...');
   const today = todayIsoDate();
   const now = new Date();
@@ -348,6 +351,7 @@ async function seed() {
       workingDays: 25,
       validityDays: 15,
       issuedDate: today,
+      validUntil: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
       createdBy: salesMgr.userId,
     });
 

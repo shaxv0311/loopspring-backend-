@@ -11,11 +11,12 @@ import {
   RestoreProjectBodySchema,
   SyncProjectDevelopersBodySchema,
   UpdateProjectStatusBodySchema,
+  UpdateProjectBodySchema,
+  UpdateProjectTransactionBodySchema,
   UpdateTaskBodySchema,
   UpdateTaskStatusBodySchema,
 } from './projects.schema';
 import {
-  cancelProject,
   completeProject,
   createOnHoldProject,
   createProjectTransaction,
@@ -26,6 +27,9 @@ import {
   restoreProject,
   syncProjectDevelopers,
   updateProjectStatus,
+  updateProject,
+  updateProjectTransaction,
+  deleteProjectTransaction,
 } from './projects.service';
 import {
   bookPublicTask,
@@ -44,6 +48,7 @@ export const projectsRoutes = new Elysia({ prefix: '/projects' })
       employeeId: user.employeeId,
       status: query.status,
       search: query.search,
+      year: query.year ? Number(query.year) : undefined,
       page: query.page,
       pageSize: query.pageSize,
     });
@@ -69,6 +74,10 @@ export const projectsRoutes = new Elysia({ prefix: '/projects' })
       employeeId: user.employeeId,
     });
   })
+  .patch('/:id', async ({ params, body, headers }) => {
+    const user = await authorize(headers, [ROLES.ADMIN]);
+    return updateProject(params.id, body, user.userId);
+  }, { body: UpdateProjectBodySchema })
   .post(
     '/:id/move-to-development',
     async ({ params, body, headers }) => {
@@ -80,10 +89,6 @@ export const projectsRoutes = new Elysia({ prefix: '/projects' })
   .post('/:id/complete', async ({ params, headers }) => {
     const user = await authorize(headers, [ROLES.ADMIN]);
     return completeProject(params.id, user.userId);
-  })
-  .post('/:id/cancel', async ({ params, headers }) => {
-    const user = await authorize(headers, [ROLES.ADMIN]);
-    return cancelProject(params.id, user.userId);
   })
   .post(
     '/:id/restore',
@@ -177,4 +182,12 @@ export const projectsRoutes = new Elysia({ prefix: '/projects' })
       return createProjectTransaction(params.id, body, user.userId);
     },
     { body: CreateProjectTransactionBodySchema }
-  );
+  )
+  .patch('/:id/transactions/:transactionId', async ({ params, body, headers }) => {
+    const user = await authorize(headers, [ROLES.ADMIN]);
+    return updateProjectTransaction(params.id, params.transactionId, body, user.userId);
+  }, { body: UpdateProjectTransactionBodySchema })
+  .delete('/:id/transactions/:transactionId', async ({ params, headers }) => {
+    const user = await authorize(headers, [ROLES.ADMIN]);
+    return deleteProjectTransaction(params.id, params.transactionId, user.userId);
+  });

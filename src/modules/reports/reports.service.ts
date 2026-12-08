@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, sql } from 'drizzle-orm';
 import { ROLES } from '../../constants/roles';
 import { db } from '../../db';
 import {
@@ -13,7 +13,7 @@ import { toCsv } from '../../utils/csv';
 import { getMonthlyAttendanceReport } from '../office/attendance.service';
 import { listSalaries } from '../office/salaries.service';
 
-export async function getProjectReports(search?: string) {
+export async function getProjectReports(search?: string, month?: number, year?: number) {
   const devs = await db
     .select({
       employeeId: employees.id,
@@ -25,14 +25,20 @@ export async function getProjectReports(search?: string) {
     .where(eq(users.role, ROLES.DEVELOPER))
     .orderBy(asc(employees.fullName));
 
-  const [assignments, tasks] = await Promise.all([
+  const [assignments, tasks, projectRows] = await Promise.all([
     db.select().from(projectDevelopers),
     db.select().from(projectTasks),
+    db.select({ id: projects.id, startDate: projects.startDate }).from(projects),
   ]);
+  const projectIdsForPeriod = new Set(projectRows.filter((project) => {
+    if (!project.startDate) return false;
+    const [projectYear, projectMonth] = project.startDate.split('-').map(Number);
+    return (year === undefined || projectYear === year) && (month === undefined || projectMonth === month);
+  }).map((project) => project.id));
 
   let items = devs.map((d) => {
-    const assignedProjects = assignments.filter((a) => a.employeeId === d.employeeId).length;
-    const myTasks = tasks.filter((t) => t.assignedTo === d.employeeId);
+    const assignedProjects = assignments.filter((a) => a.employeeId === d.employeeId && projectIdsForPeriod.has(a.projectId)).length;
+    const myTasks = tasks.filter((t) => t.assignedTo === d.employeeId && projectIdsForPeriod.has(t.projectId));
     const inProcess = myTasks.filter((t) => t.status === 'In Process').length;
     const completedTasks = myTasks.filter((t) => t.status === 'Completed').length;
 
@@ -66,10 +72,14 @@ export async function getProjectReports(search?: string) {
   return items;
 }
 
-export async function getSalesReports(search?: string) {
+export async function getSalesReports(search?: string, month?: number, year?: number) {
   const conditions = [];
   if (search?.trim()) {
     conditions.push(ilike(shops.shopName, `%${search.trim()}%`));
+  }
+  if (month !== undefined && year !== undefined) {
+    conditions.push(sql`EXTRACT(MONTH FROM ${shops.lastEnquiredDate}) = ${month}`);
+    conditions.push(sql`EXTRACT(YEAR FROM ${shops.lastEnquiredDate}) = ${year}`);
   }
   return db
     .select({
@@ -94,7 +104,7 @@ export async function getReportsByCategory(params: {
   search?: string;
 }) {
   if (params.category === 'projects') {
-    return { items: await getProjectReports(params.search) };
+    return { items: await getProjectReports(params.search, params.month, params.year) };
   }
   if (params.category === 'attendance') {
     return {
@@ -113,7 +123,7 @@ export async function getReportsByCategory(params: {
     });
     return { items: res.rows, summary: res.summary };
   }
-  return { items: await getSalesReports(params.search) };
+  return { items: await getSalesReports(params.search, params.month, params.year) };
 }
 
 export async function exportReportCsv(params: {
@@ -123,7 +133,7 @@ export async function exportReportCsv(params: {
   search?: string;
 }): Promise<{ csv: string; filename: string }> {
   if (params.category === 'projects') {
-    const rows = await getProjectReports(params.search);
+    const rows = await getProjectReports(params.search, params.month, params.year);
     return {
       filename: `project-report-${params.year}-${params.month}.csv`,
       csv: toCsv(
@@ -188,7 +198,7 @@ export async function exportReportCsv(params: {
     };
   }
 
-  const salesRows = await getSalesReports(params.search);
+  const salesRows = await getSalesReports(params.search, params.month, params.year);
   return {
     filename: `sales-report-${params.year}-${params.month}.csv`,
     csv: toCsv(
