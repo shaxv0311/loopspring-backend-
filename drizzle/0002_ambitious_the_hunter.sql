@@ -1,1 +1,0 @@
-ALTER TABLE "daily_assignments" ADD COLUMN "rolled_over" boolean DEFAULT false NOT NULL;
